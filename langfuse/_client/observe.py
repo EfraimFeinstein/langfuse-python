@@ -81,7 +81,7 @@ class LangfuseDecorator:
         *,
         name: Optional[str] = None,
         as_type: Optional[ObservationTypeLiteralNoEvent] = None,
-        capture_input: Optional[bool] = None,
+        capture_input: Optional[bool | list[str]] = None,
         capture_output: Optional[bool] = None,
         transform_to_string: Optional[Callable[[Iterable], str]] = None,
     ) -> Callable[[F], F]: ...
@@ -92,7 +92,7 @@ class LangfuseDecorator:
         *,
         name: Optional[str] = None,
         as_type: Optional[ObservationTypeLiteralNoEvent] = None,
-        capture_input: Optional[bool] = None,
+        capture_input: Optional[bool | list[str]] = None,
         capture_output: Optional[bool] = None,
         transform_to_string: Optional[Callable[[Iterable], str]] = None,
     ) -> Union[F, Callable[[F], F]]:
@@ -227,7 +227,7 @@ class LangfuseDecorator:
         *,
         name: Optional[str],
         as_type: Optional[ObservationTypeLiteralNoEvent],
-        capture_input: bool,
+        capture_input: bool | list[str],
         capture_output: bool,
         transform_to_string: Optional[Callable[[Iterable], str]] = None,
     ) -> F:
@@ -248,7 +248,9 @@ class LangfuseDecorator:
             final_name = name or func.__name__
             input = (
                 self._get_input_from_func_args(
+                    func=func,
                     is_method=self._is_method(func),
+                    capture_input=capture_input,
                     func_args=args,
                     func_kwargs=kwargs,
                 )
@@ -347,7 +349,7 @@ class LangfuseDecorator:
         *,
         name: Optional[str],
         as_type: Optional[ObservationTypeLiteralNoEvent],
-        capture_input: bool,
+        capture_input: bool | list[str],
         capture_output: bool,
         transform_to_string: Optional[Callable[[Iterable], str]] = None,
     ) -> F:
@@ -366,7 +368,9 @@ class LangfuseDecorator:
             final_name = name or func.__name__
             input = (
                 self._get_input_from_func_args(
+                    func=func,
                     is_method=self._is_method(func),
+                    capture_input=capture_input,
                     func_args=args,
                     func_kwargs=kwargs,
                 )
@@ -469,10 +473,40 @@ class LangfuseDecorator:
     def _get_input_from_func_args(
         self,
         *,
+        func: Callable, 
         is_method: bool = False,
+        capture_input: bool | list[str],
         func_args: Tuple = (),
         func_kwargs: Dict = {},
     ) -> Dict:
+        if isinstance(capture_input, list):
+            # capture_input contains a list of argument names (or keywords)
+            # to capture. 
+            # Use introspection to map positional and keyword arguments to parameter names
+            sig = inspect.signature(func)
+            param_names = list(sig.parameters.keys())
+
+            # For methods, skip 'self' or 'cls' as these are not user-exposed
+            start_idx = 1 if is_method and param_names and param_names[0] in ("self", "cls") else 0
+            relevant_names = param_names[start_idx:]
+
+            # Positional arguments to keep
+            args_to_capture = []
+            for i, arg in enumerate(func_args[start_idx:]):
+                # Figure out the parameter name this positional arg maps to
+                if i < len(relevant_names):
+                    pname = relevant_names[i]
+                    if pname in capture_input:
+                        args_to_capture.append(arg)
+
+            # Only keep kwargs that are in capture_input
+            kwargs_to_capture = {k: v for k, v in func_kwargs.items() if k in capture_input}
+
+            return {
+                "args": tuple(args_to_capture),
+                "kwargs": kwargs_to_capture,
+            }
+
         # Remove implicitly passed "self" or "cls" argument for instance or class methods
         logged_args = func_args[1:] if is_method else func_args
 
