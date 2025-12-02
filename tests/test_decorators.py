@@ -1967,3 +1967,332 @@ def test_sync_generator_empty_context_preservation():
         obs for obs in trace_data.observations if obs.name == "empty_generator"
     )
     assert empty_obs.output is None
+
+
+# Tests for capture_input as a list
+def test_capture_input_empty_list():
+    """Test that an empty list for capture_input captures no inputs"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=[])
+    def function_with_args(arg1, arg2, arg3="default"):
+        return "result"
+
+    result = function_with_args("value1", "value2", arg3="value3", langfuse_trace_id=mock_trace_id)
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    assert len(trace_data.observations) == 1
+    
+    # When capture_input is an empty list, input should be None
+    observation = trace_data.observations[0]
+    assert observation.input is None
+
+
+def test_capture_input_list_positional_args():
+    """Test that capture_input list works with positional arguments"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["arg1", "arg3"])
+    def function_with_args(arg1, arg2, arg3, arg4="default"):
+        return "result"
+
+    # Call with positional arguments
+    result = function_with_args("value1", "value2", "value3", "value4", langfuse_trace_id=mock_trace_id)
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should only capture arg1 and arg3 (value1 and value3)
+    assert observation.input["args"] == ("value1", "value3")
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_keyword_args():
+    """Test that capture_input list works with keyword arguments"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["arg2", "arg4"])
+    def function_with_args(arg1, arg2, arg3, arg4="default"):
+        return "result"
+
+    # Call with keyword arguments
+    result = function_with_args(
+        arg1="value1",
+        arg2="value2",
+        arg3="value3",
+        arg4="value4",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should only capture arg2 and arg4 as kwargs
+    assert observation.input["args"] == ()
+    assert observation.input["kwargs"] == {"arg2": "value2", "arg4": "value4"}
+
+
+def test_capture_input_list_mixed_positional_and_keyword():
+    """Test that capture_input list works with mixed positional and keyword arguments"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["arg1", "arg3"])
+    def function_with_args(arg1, arg2, arg3, arg4="default"):
+        return "result"
+
+    # Call with mixed positional and keyword arguments
+    # arg1 is positional, arg3 is keyword
+    result = function_with_args(
+        "value1",  # arg1 (positional)
+        "value2",  # arg2 (positional, should be excluded)
+        arg3="value3",  # arg3 (keyword)
+        arg4="value4",  # arg4 (keyword, should be excluded)
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture arg1 as positional and arg3 as keyword
+    assert observation.input["args"] == ("value1",)
+    assert observation.input["kwargs"] == {"arg3": "value3"}
+
+
+def test_capture_input_list_all_positional():
+    """Test that capture_input list captures all specified params when passed positionally"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["name", "age", "email"])
+    def process_user(name, age, email, internal_id=None):
+        return f"Processed {name}"
+
+    result = process_user("Alice", 30, "alice@example.com", "internal123", langfuse_trace_id=mock_trace_id)
+    langfuse.flush()
+
+    assert result == "Processed Alice"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture name, age, email in order (all positional)
+    assert observation.input["args"] == ("Alice", 30, "alice@example.com")
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_excludes_unlisted_params():
+    """Test that parameters not in capture_input list are excluded"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["public_param"])
+    def function_with_sensitive_data(public_param, api_key, password):
+        return "result"
+
+    result = function_with_sensitive_data(
+        "public_value",
+        "secret_key_123",
+        "secret_pass_456",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should only capture public_param, not api_key or password
+    assert observation.input["args"] == ("public_value",)
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_with_class_method():
+    """Test that capture_input list works with instance methods (skips self)"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    class TestClass:
+        @observe(capture_input=["param1", "param3"])
+        def method_with_args(self, param1, param2, param3):
+            return "result"
+
+    result = TestClass().method_with_args(
+        "value1",
+        "value2",
+        "value3",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture param1 and param3, but not self or param2
+    assert observation.input["args"] == ("value1", "value3")
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_with_classmethod():
+    """Test that capture_input list works with class methods (skips cls)"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    class TestClass:
+        @classmethod
+        @observe(capture_input=["param2"])
+        def class_method_with_args(cls, param1, param2, param3):
+            return "result"
+
+    result = TestClass.class_method_with_args(
+        "value1",
+        "value2",
+        "value3",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture only param2, not cls, param1, or param3
+    assert observation.input["args"] == ("value2",)
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_nonexistent_param():
+    """Test that specifying non-existent parameters in capture_input doesn't cause errors"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["param1", "nonexistent_param"])
+    def function_with_args(param1, param2):
+        return "result"
+
+    result = function_with_args("value1", "value2", langfuse_trace_id=mock_trace_id)
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should only capture param1 (nonexistent_param is ignored)
+    assert observation.input["args"] == ("value1",)
+    assert observation.input["kwargs"] == {}
+
+
+def test_capture_input_list_varargs():
+    """Test capture_input list behavior with *args and **kwargs"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["param1", "param2"])
+    def function_with_varargs(param1, param2, *args, **kwargs):
+        return "result"
+
+    result = function_with_varargs(
+        "value1",
+        "value2",
+        "extra1",
+        "extra2",
+        extra_kwarg="extra_value",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "result"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture param1 and param2, but not the extra positional or keyword args
+    assert observation.input["args"] == ("value1", "value2")
+    assert observation.input["kwargs"] == {}
+
+
+@pytest.mark.asyncio
+async def test_capture_input_list_async_function():
+    """Test that capture_input list works with async functions"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["query", "max_results"])
+    async def async_search(query, api_key, max_results=10):
+        await asyncio.sleep(0.01)
+        return f"Results for {query}"
+
+    result = await async_search(
+        "test query",
+        "secret_key",
+        max_results=20,
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "Results for test query"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    observation = trace_data.observations[0]
+    
+    # Should capture query and max_results, but not api_key
+    assert observation.input["args"] == ("test query",)
+    assert observation.input["kwargs"] == {"max_results": 20}
+
+
+def test_capture_input_list_nested_functions():
+    """Test that capture_input list works correctly in nested decorated functions"""
+    langfuse = get_client()
+    mock_trace_id = langfuse.create_trace_id()
+
+    @observe(capture_input=["inner_param"])
+    def inner_function(inner_param, inner_secret):
+        return f"Inner: {inner_param}"
+
+    @observe(capture_input=["outer_param"])
+    def outer_function(outer_param, outer_secret):
+        return inner_function("inner_value", "inner_secret_value")
+
+    result = outer_function(
+        "outer_value",
+        "outer_secret_value",
+        langfuse_trace_id=mock_trace_id
+    )
+    langfuse.flush()
+
+    assert result == "Inner: inner_value"
+
+    trace_data = get_api().trace.get(mock_trace_id)
+    assert len(trace_data.observations) == 2
+    
+    # Find outer and inner observations
+    outer_obs = next(obs for obs in trace_data.observations if obs.name == "outer_function")
+    inner_obs = next(obs for obs in trace_data.observations if obs.name == "inner_function")
+    
+    # Outer should only capture outer_param
+    assert outer_obs.input["args"] == ("outer_value",)
+    assert outer_obs.input["kwargs"] == {}
+    
+    # Inner should only capture inner_param
+    assert inner_obs.input["args"] == ("inner_value",)
+    assert inner_obs.input["kwargs"] == {}
